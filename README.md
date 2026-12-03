@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <a href="https://linkinbio-ecru.vercel.app"><b>🌐 Live Demo</b></a>
+  <a href="https://chirpfrontend.vercel.app/"><b>🌐 Live Demo</b></a>
 </p>
 
 ---
