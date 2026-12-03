@@ -5,7 +5,7 @@ import { useNavigate } from 'react-router-dom';
 import upload from '../../lib/upload';
 import { toast } from 'react-toastify';
 import { AppContext } from '../../context/AppContext';
-import { api, getToken } from '../../lib/api';
+import { api } from '../../lib/api';
 import { logout } from '../../lib/auth';
 
 const ProfileUpdate = () => {
@@ -53,10 +53,6 @@ const ProfileUpdate = () => {
 
   useEffect(() => {
     const load = async () => {
-      if (!getToken()) {
-        navigate("/");
-        return;
-      }
       try {
         const user = userData || await api.get("/users/me");
         if (user.name) setName(user.name);

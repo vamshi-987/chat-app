@@ -11,6 +11,9 @@ export default defineConfig(({ mode }) => {
   return {
     plugins: [react()],
     server: {
+      // Polling is only needed when file events don't reach the dev server,
+      // e.g. inside Docker on Windows (set by docker-compose.dev.yml).
+      watch: env.VITE_USE_POLLING === 'true' ? { usePolling: true, interval: 300 } : undefined,
       proxy: {
         // Forward API + Socket.io to the backend so the client stays same-origin.
         '/api': { target, changeOrigin: true },

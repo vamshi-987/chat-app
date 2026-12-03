@@ -5,7 +5,16 @@ import { AppContext } from '../../context/AppContext';
 import { toast } from 'react-toastify';
 import upload from '../../lib/upload';
 import { api } from '../../lib/api';
-import { getSocket } from '../../lib/socket';
+import { getSocket, isSocketConnected } from '../../lib/socket';
+
+// Combine two newest-first message lists, dropping duplicates by id.
+const mergeMessages = (a, b) => {
+  const byId = new Map();
+  for (const m of [...a, ...b]) byId.set(m.id, m);
+  return [...byId.values()].sort(
+    (x, y) => new Date(y.createdAt) - new Date(x.createdAt) || (y.id > x.id ? 1 : -1)
+  );
+};
 
 const ChatBox = () => {
 
@@ -13,15 +22,48 @@ const ChatBox = () => {
   const [input, setInput] = useState("");
   const [pendingImage, setPendingImage] = useState(null);
   const [sending, setSending] = useState(false);
+  const [hasMore, setHasMore] = useState(false);
+  const [loadingOlder, setLoadingOlder] = useState(false);
   const scrollEnd = useRef();
+  const newestIdRef = useRef(null);
+  // The conversation currently open, so a slow response for a conversation the
+  // user has already left is ignored.
+  const openIdRef = useRef(messagesId);
+  openIdRef.current = messagesId;
 
-  const fetchMessages = async () => {
-    if (!messagesId) return;
+  // Messages are loaded a page at a time and kept newest first.
+  const PAGE_SIZE = 30;
+
+  // Fetch the newest page and merge it into what's loaded (keeps any older
+  // pages the user already loaded). `silent` is for background polling: don't
+  // toast on every failed poll.
+  const fetchMessages = async (silent = false) => {
+    const id = messagesId;
+    if (!id) return;
     try {
-      const res = await api.get(`/messages/${messagesId}`);
-      setMessages(res.messages);
+      const res = await api.get(`/messages/${id}?limit=${PAGE_SIZE}`);
+      if (openIdRef.current !== id) return;
+      setMessages((prev) => mergeMessages(res.messages, prev));
+    } catch (error) {
+      if (!silent) toast.error(error.message);
+    }
+  };
+
+  // "Load earlier messages": the page before the oldest loaded message.
+  const loadOlder = async () => {
+    const id = messagesId;
+    const oldest = messages[messages.length - 1];
+    if (!id || !oldest || loadingOlder) return;
+    setLoadingOlder(true);
+    try {
+      const res = await api.get(`/messages/${id}?limit=${PAGE_SIZE}&before=${oldest.id}`);
+      if (openIdRef.current !== id) return;
+      setMessages((prev) => mergeMessages(prev, res.messages));
+      setHasMore(res.hasMore);
     } catch (error) {
       toast.error(error.message);
+    } finally {
+      setLoadingOlder(false);
     }
   };
 
@@ -66,14 +108,29 @@ const ChatBox = () => {
     e.target.value = "";
   }
 
+  // Scroll to the bottom only when a newer message arrives — not when older
+  // pages are added at the top.
   useEffect(() => {
-    scrollEnd.current?.scrollIntoView({ behavior: "smooth" });
+    const newestId = messages[0]?.id || null;
+    if (newestId !== newestIdRef.current) {
+      newestIdRef.current = newestId;
+      scrollEnd.current?.scrollIntoView({ behavior: "smooth" });
+    }
   }, [messages])
 
   // Load messages when the conversation changes, and refresh on real-time pings.
   useEffect(() => {
     if (!messagesId) return;
-    fetchMessages();
+    setMessages([]);
+    setHasMore(false);
+    // First page: replace whatever was shown, and learn if there are older ones.
+    api.get(`/messages/${messagesId}?limit=${PAGE_SIZE}`)
+      .then((res) => {
+        if (openIdRef.current !== messagesId) return;
+        setMessages(res.messages);
+        setHasMore(res.hasMore);
+      })
+      .catch((error) => toast.error(error.message));
 
     const socket = getSocket();
     const onNew = (payload) => {
@@ -81,9 +138,16 @@ const ChatBox = () => {
     };
     if (socket) socket.on("message:new", onNew);
 
+    // Without a live socket (e.g. the API runs on Vercel Functions, which
+    // can't hold WebSockets), poll so incoming messages still show up.
+    const poll = setInterval(() => {
+      if (!isSocketConnected()) fetchMessages(true);
+    }, 3000);
+
     return () => {
       const s = getSocket();
       if (s) s.off("message:new", onNew);
+      clearInterval(poll);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [messagesId]);
@@ -99,9 +163,9 @@ const ChatBox = () => {
       <div className="chat-msg">
         <div ref={scrollEnd}></div>
         {
-          messages.map((msg, index) => {
+          messages.map((msg) => {
             return (
-              <div key={index} className={msg.sId === userData.id ? "s-msg" : "r-msg"}>
+              <div key={msg.id} className={msg.sId === userData.id ? "s-msg" : "r-msg"}>
                 {msg["image"]
                   ? <img className='msg-img' src={msg["image"]} alt="" />
                   : <p className="msg">{msg["text"]}</p>
@@ -114,6 +178,11 @@ const ChatBox = () => {
             )
           })
         }
+        {/* Last in the DOM = top of the list (the list is column-reverse). */}
+        {hasMore &&
+          <button type="button" className="load-older" disabled={loadingOlder} onClick={loadOlder}>
+            {loadingOlder ? "Loading..." : "Load earlier messages"}
+          </button>}
       </div>
       {pendingImage &&
         <div className="chat-preview">

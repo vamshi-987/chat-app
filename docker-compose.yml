@@ -1,15 +1,88 @@
-# Local development dependencies. Currently just Redis — MongoDB is Atlas (cloud).
-# Start it with:  docker compose up -d
-# Stop it with:   docker compose down
+# Full local stack — no cloud accounts needed.
+#
+#   docker compose up --build        # app on http://localhost:5000
+#   open http://localhost:8025       # Mailpit inbox (OTP emails land here)
+#   docker compose down              # stop   (add -v to also wipe the data)
+#
+# Optional settings are read from a .env file next to this one
+# (copy .env.example to .env). For hot-reload development use
+# docker-compose.dev.yml — see the README.
+
 services:
+  app:
+    build:
+      context: .
+      args:
+        VITE_API_URL: ""
+    container_name: chirp-app
+    ports:
+      - "${APP_PORT:-5000}:5000"
+    environment:
+      PORT: 5000
+      NODE_ENV: production
+      CLIENT_URL: http://localhost:${APP_PORT:-5000}
+      MONGO_URI: mongodb://mongo:27017/chirp
+      REDIS_URL: redis://redis:6379
+      JWT_SECRET: ${JWT_SECRET:-local-dev-only-secret-change-me}
+      # OTP emails go to Mailpit (http://localhost:8025). Set DISABLE_OTP=true
+      # in .env to create accounts instantly without a code.
+      DISABLE_OTP: ${DISABLE_OTP:-false}
+      OTP_TTL_SECONDS: 600
+      SMTP_HOST: mailpit
+      SMTP_PORT: 1025
+      SMTP_SECURE: "false"
+      SMTP_USER: ""
+      SMTP_PASS: ""
+      SMTP_FROM: Chirp <no-reply@chirp.local>
+      # Blank = images are stored in the "uploads" volume instead of Cloudinary.
+      CLOUDINARY_CLOUD_NAME: ${CLOUDINARY_CLOUD_NAME:-}
+      CLOUDINARY_API_KEY: ${CLOUDINARY_API_KEY:-}
+      CLOUDINARY_API_SECRET: ${CLOUDINARY_API_SECRET:-}
+    volumes:
+      - uploads:/app/server/uploads
+    depends_on:
+      mongo:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      mailpit:
+        condition: service_started
+    restart: unless-stopped
+
+  mongo:
+    image: mongo:7
+    container_name: chirp-mongo
+    # Not published: the app reaches it over the compose network. Use
+    # docker-compose.dev.yml if you want to connect from your machine.
+    volumes:
+      - mongo-data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
   redis:
     image: redis:7-alpine
-    container_name: chat-app-redis
-    ports:
-      - "6379:6379"
-    restart: unless-stopped
+    container_name: chirp-redis
     volumes:
       - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  mailpit:
+    image: axllent/mailpit:latest
+    container_name: chirp-mailpit
+    ports:
+      - "127.0.0.1:${MAILPIT_PORT:-8025}:8025" # web inbox (SMTP stays internal)
+    restart: unless-stopped
 
 volumes:
+  mongo-data:
   redis-data:
+  uploads:

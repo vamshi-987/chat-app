@@ -1,38 +1,16 @@
-# Chat App — Backend
+# Chirp — Server
 
-Node/Express API backing the React client with MongoDB Atlas, Redis, SMTP (email OTP),
-Cloudinary (images) and Socket.io (real-time).
+Express + Socket.io API backed by MongoDB, with Redis and SMTP for email OTPs
+and Cloudinary (or local disk) for images.
 
-## Setup
+Setup, configuration, the API reference and deployment are documented in the
+[main README](../README.md).
 
 ```bash
-cd server
+cp .env.example .env   # then edit; DISABLE_OTP=true needs only MONGO_URI + JWT_SECRET
 npm install
-cp .env.example .env
+npm run dev            # http://localhost:5000, restarts on change
 ```
 
-Fill in `.env`:
-
-- `MONGO_URI` — your MongoDB Atlas connection string
-- `SMTP_HOST` / `SMTP_PORT` / `SMTP_USER` / `SMTP_PASS` — your SMTP server (e.g. `smtp.gmail.com`, port `587`, and a Gmail App Password). Set `SMTP_SECURE=true` only for port `465`. Optionally `SMTP_FROM` for the sender address (defaults to `SMTP_USER`).
-- `REDIS_URL` — a Redis instance (local `redis://localhost:6379`, or an Upstash / Redis Cloud URL)
-- `CLOUDINARY_CLOUD_NAME` / `CLOUDINARY_API_KEY` / `CLOUDINARY_API_SECRET`
-- `JWT_SECRET` — any long random string
-
-## Run
-
-```bash
-npm run dev     # auto-reloads on change
-# or
-npm start
-```
-
-Server runs on `http://localhost:5000`. The Vite client proxies `/api` and `/socket.io` here.
-
-## Auth flow
-
-1. `POST /api/auth/signup` — stashes the pending user (with a bcrypt password hash) in Redis and
-   emails a 6-digit OTP via SMTP. **No user is written to MongoDB yet.**
-2. `POST /api/auth/verify-otp` — on the correct OTP, creates the user + chat doc in MongoDB and
-   returns a JWT.
-3. `POST /api/auth/login`, `POST /api/auth/forgot-password`, `POST /api/auth/reset-password`.
+MongoDB, Redis and Mailpit can be started with Docker from the repo root:
+`docker compose -f docker-compose.dev.yml up -d mongo redis mailpit`.

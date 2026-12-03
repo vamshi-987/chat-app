@@ -1,9 +1,10 @@
 import mongoose from "mongoose";
 import { verifyToken } from "../utils/token.js";
+import { SESSION_COOKIE } from "../utils/session.js";
 
+// Authenticates a request from the HttpOnly session cookie.
 const requireAuth = (req, res, next) => {
-  const header = req.headers.authorization || "";
-  const token = header.startsWith("Bearer ") ? header.slice(7) : null;
+  const token = req.cookies?.[SESSION_COOKIE];
   if (!token) {
     return res.status(401).json({ message: "Not authenticated" });
   }

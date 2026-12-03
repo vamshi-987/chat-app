@@ -11,9 +11,12 @@ const port = Number(process.env.SMTP_PORT) || 587;
 const user = process.env.SMTP_USER;
 const pass = process.env.SMTP_PASS;
 
-if (!host || !user || !pass) {
+// SMTP_USER / SMTP_PASS may be blank for servers that need no login (e.g. the
+// Mailpit container used for local development).
+if (!host) {
   console.warn(
-    "SMTP is not fully configured. OTP emails will fail until you set SMTP_HOST, SMTP_USER and SMTP_PASS in server/.env"
+    "SMTP_HOST is not set. OTP emails will fail until you configure SMTP in server/.env " +
+      "(fine to ignore if DISABLE_OTP=true)"
   );
 }
 

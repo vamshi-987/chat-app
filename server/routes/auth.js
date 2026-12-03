@@ -5,9 +5,20 @@ import Chat from "../models/Chat.js";
 import redis from "../config/redis.js";
 import { generateOtp } from "../utils/otp.js";
 import { sendOtpEmail } from "../utils/email.js";
-import { signToken } from "../utils/token.js";
+import { signSocketToken } from "../utils/token.js";
+import { startSession, endSession } from "../utils/session.js";
+import requireAuth from "../middleware/auth.js";
+import {
+  authIpLimit,
+  loginLimit,
+  emailSendLimit,
+  otpCheckLimit,
+} from "../middleware/rateLimits.js";
 
 const router = express.Router();
+
+// A per-IP ceiling on every auth endpoint; stricter per-email limits below.
+router.use(authIpLimit);
 
 const OTP_TTL = () => Number(process.env.OTP_TTL_SECONDS) || 600;
 const MAX_ATTEMPTS = 5;
@@ -20,7 +31,7 @@ const normalizeUsername = (username) => String(username || "").trim().toLowerCas
 const isEmail = (email) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
 
 // ---- Signup step 1: validate, stash pending user in Redis, email an OTP ----
-router.post("/signup", async (req, res) => {
+router.post("/signup", emailSendLimit, async (req, res) => {
   try {
     const username = normalizeUsername(req.body.username);
     const email = normalizeEmail(req.body.email);
@@ -51,8 +62,8 @@ router.post("/signup", async (req, res) => {
     if (process.env.DISABLE_OTP === "true") {
       const user = await User.create({ username, email, passwordHash });
       await Chat.create({ userId: user._id.toString(), chatsData: [] });
-      const token = signToken(user._id.toString());
-      return res.json({ token, user: user.toPublic() });
+      startSession(req, res, user._id.toString());
+      return res.json({ user: user.toPublic() });
     }
 
     const otp = generateOtp();
@@ -85,7 +96,7 @@ router.post("/signup", async (req, res) => {
 });
 
 // ---- Signup step 2: verify OTP, create the user + chat doc in Mongo ----
-router.post("/verify-otp", async (req, res) => {
+router.post("/verify-otp", otpCheckLimit, async (req, res) => {
   try {
     const email = normalizeEmail(req.body.email);
     const otp = String(req.body.otp || "").trim();
@@ -125,8 +136,8 @@ router.post("/verify-otp", async (req, res) => {
     await Chat.create({ userId: user._id.toString(), chatsData: [] });
     await redis.del(pendingKey(email));
 
-    const token = signToken(user._id.toString());
-    return res.json({ token, user: user.toPublic() });
+    startSession(req, res, user._id.toString());
+    return res.json({ user: user.toPublic() });
   } catch (error) {
     console.error("verify-otp error:", error);
     // Duplicate key (unique index) if two verifications race.
@@ -138,7 +149,7 @@ router.post("/verify-otp", async (req, res) => {
 });
 
 // ---- Login ----
-router.post("/login", async (req, res) => {
+router.post("/login", loginLimit, async (req, res) => {
   try {
     const email = normalizeEmail(req.body.email);
     const password = String(req.body.password || "");
@@ -152,8 +163,8 @@ router.post("/login", async (req, res) => {
       return res.status(401).json({ message: "Invalid email or password" });
     }
 
-    const token = signToken(user._id.toString());
-    return res.json({ token, user: user.toPublic() });
+    startSession(req, res, user._id.toString());
+    return res.json({ user: user.toPublic() });
   } catch (error) {
     console.error("login error:", error);
     return res.status(500).json({ message: error.message || "Login failed" });
@@ -161,7 +172,7 @@ router.post("/login", async (req, res) => {
 });
 
 // ---- Forgot password: email an OTP if the account exists ----
-router.post("/forgot-password", async (req, res) => {
+router.post("/forgot-password", emailSendLimit, async (req, res) => {
   try {
     const email = normalizeEmail(req.body.email);
     if (!isEmail(email)) {
@@ -193,7 +204,7 @@ router.post("/forgot-password", async (req, res) => {
 });
 
 // ---- Reset password: verify OTP, set a new hashed password ----
-router.post("/reset-password", async (req, res) => {
+router.post("/reset-password", otpCheckLimit, async (req, res) => {
   try {
     const email = normalizeEmail(req.body.email);
     const otp = String(req.body.otp || "").trim();
@@ -236,6 +247,20 @@ router.post("/reset-password", async (req, res) => {
     console.error("reset-password error:", error);
     return res.status(500).json({ message: error.message || "Could not reset password" });
   }
+});
+
+// ---- Logout: clear the session cookie ----
+router.post("/logout", (req, res) => {
+  endSession(req, res);
+  res.json({ ok: true });
+});
+
+// ---- Short-lived token for the Socket.io handshake ----
+// The session cookie is HttpOnly, so the client can't hand it to the socket;
+// and the socket may run on another origin where the cookie isn't sent. The
+// client asks for one of these (valid 2 minutes) each time it connects.
+router.get("/socket-token", requireAuth, (req, res) => {
+  res.json({ token: signSocketToken(req.userId) });
 });
 
 export default router;

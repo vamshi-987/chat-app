@@ -68,7 +68,7 @@ router.post("/", requireAuth, asyncHandler(async (req, res) => {
   // actually sent (materialised in routes/messages.js).
   let conversation = await Message.findOne({ participants: { $all: [req.userId, rId] } });
   if (!conversation) {
-    conversation = await Message.create({ participants: [req.userId, rId], messages: [] });
+    conversation = await Message.create({ participants: [req.userId, rId] });
   }
   const messageId = conversation._id.toString();
   const now = Date.now();

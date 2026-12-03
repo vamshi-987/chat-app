@@ -1,20 +1,22 @@
 import { Server } from "socket.io";
-import { verifyToken } from "./utils/token.js";
+import { verifySocketToken } from "./utils/token.js";
 import User from "./models/User.js";
+import { allowedOrigins } from "./config/origins.js";
 
 let io = null;
 
 export const initSocket = (httpServer) => {
   io = new Server(httpServer, {
-    cors: { origin: process.env.CLIENT_URL || "*", credentials: true },
+    cors: { origin: allowedOrigins, credentials: true },
   });
 
-  // Authenticate every socket via the JWT passed in the handshake.
+  // Authenticate every socket with the short-lived socket token the client
+  // gets from GET /api/auth/socket-token (session tokens are refused).
   io.use((socket, next) => {
     try {
       const token = socket.handshake.auth?.token;
       if (!token) return next(new Error("No token"));
-      const payload = verifyToken(token);
+      const payload = verifySocketToken(token);
       socket.userId = payload.id;
       next();
     } catch {

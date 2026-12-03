@@ -1,5 +1,5 @@
 import { toast } from "react-toastify";
-import { api, setToken, clearToken } from "./api";
+import { api } from "./api";
 import { disconnectSocket } from "./socket";
 
 // Step 1 of signup: request an email OTP. No account is created yet.
@@ -7,11 +7,8 @@ import { disconnectSocket } from "./socket";
 const signup = async (username, email, password) => {
   try {
     const res = await api.post("/auth/signup", { username, email, password });
-    // OTP disabled: server created the account and returned a token — log in now.
-    if (res.token) {
-      setToken(res.token);
-      return { loggedIn: true };
-    }
+    // OTP disabled: the server created the account and set the session cookie.
+    if (res.user) return { loggedIn: true };
     toast.success(res.message || "Verification code sent");
     return { email: res.email || email };
   } catch (error) {
@@ -23,8 +20,8 @@ const signup = async (username, email, password) => {
 // Step 2 of signup: verify the OTP and receive a session token.
 const verifyOtp = async (email, otp) => {
   try {
-    const res = await api.post("/auth/verify-otp", { email, otp });
-    setToken(res.token);
+    // On success the server sets the HttpOnly session cookie.
+    await api.post("/auth/verify-otp", { email, otp });
     return true;
   } catch (error) {
     toast.error(error.message);
@@ -34,8 +31,7 @@ const verifyOtp = async (email, otp) => {
 
 const login = async (email, password) => {
   try {
-    const res = await api.post("/auth/login", { email, password });
-    setToken(res.token);
+    await api.post("/auth/login", { email, password });
     return true;
   } catch (error) {
     toast.error(error.message);
@@ -43,8 +39,13 @@ const login = async (email, password) => {
   }
 };
 
-const logout = () => {
-  clearToken();
+const logout = async () => {
+  // The cookie is HttpOnly, so only the server can clear it.
+  try {
+    await api.post("/auth/logout");
+  } catch {
+    /* already logged out / offline: reset the UI anyway */
+  }
   disconnectSocket();
   // Full reset of client state, back to the login screen.
   window.location.href = "/";
@@ -53,8 +54,7 @@ const logout = () => {
 // Permanently delete the current user's account, then reset back to login.
 const deleteAccount = async () => {
   try {
-    await api.delete("/users/me");
-    clearToken();
+    await api.delete("/users/me"); // also clears the session cookie
     disconnectSocket();
     window.location.href = "/";
     return true;

@@ -1,22 +1,20 @@
-// Thin fetch wrapper: base URL, JWT bearer token, JSON handling.
-// Requests go to `${API_URL}/api`. In dev API_URL is "" so they hit /api and
-// the Vite proxy forwards to the backend; in production API_URL points at the
-// deployed backend origin (set via VITE_API_URL).
+// Thin fetch wrapper for the backend API at same-origin /api (see config.js).
+//
+// Authentication is an HttpOnly session cookie set by the server: the browser
+// stores and sends it, and no script (ours or an injected one) can read it.
 
-import { API_URL } from "./config";
+// Pages that work without being signed in.
+export const PUBLIC_PATHS = ["/", "/terms", "/privacy"];
 
-const TOKEN_KEY = "chat-token";
-
-export const getToken = () => localStorage.getItem(TOKEN_KEY);
-export const setToken = (token) => localStorage.setItem(TOKEN_KEY, token);
-export const clearToken = () => localStorage.removeItem(TOKEN_KEY);
+// Older versions kept the session token in localStorage. Remove any leftover.
+localStorage.removeItem("chat-token");
 
 const request = async (method, path, body) => {
-  const headers = {};
-  const token = getToken();
-  if (token) headers.Authorization = `Bearer ${token}`;
+  // Required by the server on every state-changing request (CSRF protection,
+  // see server/middleware/csrf.js).
+  const headers = { "X-Requested-With": "XMLHttpRequest" };
 
-  const opts = { method, headers };
+  const opts = { method, headers, credentials: "same-origin" };
   if (body instanceof FormData) {
     opts.body = body; // let the browser set the multipart boundary
   } else if (body !== undefined) {
@@ -24,7 +22,7 @@ const request = async (method, path, body) => {
     opts.body = JSON.stringify(body);
   }
 
-  const res = await fetch(`${API_URL}/api${path}`, opts);
+  const res = await fetch(`/api${path}`, opts);
   let data = null;
   try {
     data = await res.json();
@@ -33,12 +31,10 @@ const request = async (method, path, body) => {
   }
 
   if (!res.ok) {
-    // A 401 on a request that carried a token means the session is invalid or
-    // expired (e.g. a stale token left over from the old auth system). Clear it
-    // and send the user back to the login screen instead of looping on errors.
-    if (res.status === 401 && token) {
-      clearToken();
-      if (window.location.pathname !== "/") window.location.href = "/";
+    // 401 = no session, or it expired: go back to the login screen (unless
+    // this is an auth request, e.g. a wrong password, or a public page).
+    if (res.status === 401 && !path.startsWith("/auth/")) {
+      if (!PUBLIC_PATHS.includes(window.location.pathname)) window.location.href = "/";
     }
     const message = data?.message || `Request failed (${res.status})`;
     const error = new Error(message);

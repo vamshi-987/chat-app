@@ -2,30 +2,24 @@ import React, { useContext, useEffect } from 'react'
 import { ToastContainer } from 'react-toastify';
 import 'react-toastify/dist/ReactToastify.css';
 import Login from './pages/Login/Login';
-import { Route, Routes, useNavigate } from 'react-router-dom';
+import { Route, Routes } from 'react-router-dom';
 import Chat from './pages/Chat/Chat';
 import ProfileUpdate from './pages/ProfileUpdate/ProfileUpdate';
 import Terms from './pages/Legal/Terms';
 import Privacy from './pages/Legal/Privacy';
 import { AppContext } from './context/AppContext';
-import { getToken } from './lib/api';
 
 const App = () => {
 
-  const navigate = useNavigate();
   const { loadUserData, setChatUser, setMessagesId } = useContext(AppContext);
 
   useEffect(() => {
-    // Public routes that don't require being signed in.
-    const publicPaths = ['/terms', '/privacy'];
-    // Restore the session from a stored JWT, or send the user to login.
-    if (getToken()) {
-      loadUserData();
-    } else {
-      setChatUser(null);
-      setMessagesId(null);
-      if (!publicPaths.includes(window.location.pathname)) navigate('/');
-    }
+    // Restore the session from the HttpOnly cookie: /users/me succeeds only
+    // when signed in. The legal pages stay put; elsewhere loadUserData()
+    // routes to /chat or /profile, or back to login when there's no session.
+    setChatUser(null);
+    setMessagesId(null);
+    if (!['/terms', '/privacy'].includes(window.location.pathname)) loadUserData();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
